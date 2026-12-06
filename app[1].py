@@ -18,8 +18,24 @@ st.markdown("""
 <style>
     .block-container {padding-top: 2rem; padding-bottom: 2rem;}
     [data-testid="stMetric"] {
-        background: #f0f8f5; border: 1px solid #d9eee5;
-        padding: 16px; border-radius: 12px;
+        background: #f0f8f5 !important;
+        border: 1px solid #d9eee5 !important;
+        padding: 16px !important;
+        border-radius: 12px !important;
+    }
+    /* Pastikan label, angka, delta, dan ikon metrik tetap kontras */
+    [data-testid="stMetric"] label,
+    [data-testid="stMetricLabel"],
+    [data-testid="stMetricLabel"] p,
+    [data-testid="stMetricValue"],
+    [data-testid="stMetricValue"] div,
+    [data-testid="stMetricDelta"],
+    [data-testid="stMetricDelta"] div {
+        color: #173b2d !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stMetric"] svg {
+        fill: #173b2d !important;
     }
     .small-note {color: #64748b; font-size: .9rem;}
 </style>
@@ -228,18 +244,48 @@ elif page == "📸 Input Bahan":
 elif page == "🍳 AI Chef":
     st.title("🍳 Zero-Waste AI Chef")
     st.caption("Buat rekomendasi resep dari bahan yang tersedia di dapur.")
-    priority = [x["nama"] for x in st.session_state.inventory if x["status"] in ("Urgent", "Warning")]
-    all_items = [x["nama"] for x in st.session_state.inventory]
+    priority_inventory = [
+        x for x in st.session_state.inventory
+        if x["status"] in ("Urgent", "Warning")
+    ]
+    all_inventory = st.session_state.inventory
+    # Nama dan kuantitas ditampilkan sebagai daftar yang mudah dibaca,
+    # bukan representasi list/dictionary seperti JSON.
+    priority_names = [x["nama"] for x in priority_inventory]
+    all_names = [x["nama"] for x in all_inventory]
+
     left, right = st.columns(2)
     with left:
-        st.subheader("Bahan prioritas")
-        st.write(priority or "Tidak ada bahan mendesak.")
+        st.subheader("⏳ Bahan Prioritas")
+        if priority_inventory:
+            for item in priority_inventory:
+                emoji = "🔴" if item["status"] == "Urgent" else "🟡"
+                st.markdown(
+                    f"{emoji} **{item['nama']}** — {item['jumlah']}  \n"
+                    f"<span style='color:#64748b;font-size:0.85rem'>"
+                    f"{item['kategori']} · {item['lokasi']} · {item['status']}"
+                    f"</span>",
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.success("Tidak ada bahan mendesak.")
     with right:
-        st.subheader("Semua stok")
-        st.write(all_items or "Inventaris kosong.")
+        st.subheader("📦 Semua Stok")
+        if all_inventory:
+            for item in all_inventory:
+                status_emoji = {"Urgent": "🔴", "Warning": "🟡", "Aman": "🟢"}.get(item["status"], "⚪")
+                st.markdown(
+                    f"{status_emoji} **{item['nama']}** — {item['jumlah']}  \n"
+                    f"<span style='color:#64748b;font-size:0.85rem'>"
+                    f"{item['kategori']} · {item['lokasi']} · Exp {item['exp']:%d-%m-%Y}"
+                    f"</span>",
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.info("Inventaris kosong.")
     if st.button("🪄 Buat Rekomendasi Resep", type="primary"):
         with st.spinner("AI sedang menyusun rekomendasi..."):
-            st.session_state.recipe_result = recipe_with_gemini(api_key, priority, all_items)
+            st.session_state.recipe_result = recipe_with_gemini(api_key, priority_names, all_names)
     if st.session_state.get("recipe_result"):
         st.markdown("### 📜 Rekomendasi Resep")
         st.markdown(st.session_state.recipe_result)
