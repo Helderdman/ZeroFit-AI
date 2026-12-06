@@ -1,0 +1,270 @@
+import streamlit as st
+import pandas as pd
+from datetime import date, timedelta
+from google import genai
+from PIL import Image
+
+# ---------------------------------------------------------------------
+# ZeroFit - Smart Anti-Food Waste
+# ---------------------------------------------------------------------
+st.set_page_config(
+    page_title="ZeroFit - Smart Anti-Food Waste AI",
+    page_icon="🌱",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown("""
+<style>
+    .block-container {padding-top: 2rem; padding-bottom: 2rem;}
+    [data-testid="stMetric"] {
+        background: #f0f8f5; border: 1px solid #d9eee5;
+        padding: 16px; border-radius: 12px;
+    }
+    .small-note {color: #64748b; font-size: .9rem;}
+</style>
+""", unsafe_allow_html=True)
+
+# --------------------------- State -----------------------------------
+def freshness(exp_date):
+    days_left = (exp_date - date.today()).days
+    if days_left <= 1:
+        return "Urgent", "🔴"
+    if days_left <= 3:
+        return "Warning", "🟡"
+    return "Aman", "🟢"
+
+if "inventory" not in st.session_state:
+    today = date.today()
+    st.session_state.inventory = [
+        {"id": 1, "nama": "Bayam Hijau", "kategori": "Sayuran", "lokasi": "Chiller",
+         "tgl_masuk": today - timedelta(days=3), "exp": today + timedelta(days=1), "jumlah": "1 Ikat"},
+        {"id": 2, "nama": "Dada Ayam", "kategori": "Protein", "lokasi": "Freezer",
+         "tgl_masuk": today - timedelta(days=2), "exp": today + timedelta(days=2), "jumlah": "500 gram"},
+        {"id": 3, "nama": "Susu UHT", "kategori": "Olahan Susu", "lokasi": "Chiller",
+         "tgl_masuk": today - timedelta(days=1), "exp": today + timedelta(days=10), "jumlah": "1 Liter"},
+        {"id": 4, "nama": "Telur Ayam", "kategori": "Protein", "lokasi": "Suhu Ruang",
+         "tgl_masuk": today, "exp": today + timedelta(days=14), "jumlah": "10 Butir"},
+    ]
+if "saved_money" not in st.session_state:
+    st.session_state.saved_money = 350_000
+if "saved_waste" not in st.session_state:
+    st.session_state.saved_waste = 6.4
+
+def next_id():
+    return max((x["id"] for x in st.session_state.inventory), default=0) + 1
+
+def add_item(item):
+    st.session_state.inventory.append(item)
+
+def recipe_with_gemini(api_key, priority_items, all_items):
+    if not api_key:
+        return "Masukkan Gemini API Key pada sidebar untuk mengaktifkan AI Chef."
+    if not all_items:
+        return "Inventaris masih kosong. Tambahkan bahan makanan terlebih dahulu."
+    prompt = f"""
+Kamu adalah Chef AI ahli pengelolaan dapur zero-waste.
+Bahan prioritas yang harus digunakan lebih dahulu: {', '.join(priority_items) or 'Tidak ada'}.
+Bahan lain yang tersedia: {', '.join(all_items)}.
+Buat 2 resep praktis dalam bahasa Indonesia. Untuk tiap resep, sertakan:
+judul, estimasi waktu, bahan, maksimal 4 langkah, dan tips menyimpan sisa makanan.
+Utamakan bahan prioritas. Jangan menyarankan penggunaan bahan yang sudah kedaluwarsa.
+"""
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
+        return response.text or "AI tidak mengembalikan teks resep."
+    except Exception as exc:
+        return f"Gagal membuat resep. Periksa API key dan koneksi. Detail: {exc}"
+
+def simulated_scan(_image):
+    """Demo simulasi: bukan OCR sungguhan."""
+    today = date.today()
+    return [
+        {"nama": "Wortel Segar", "kategori": "Sayuran", "lokasi": "Chiller",
+         "exp": today + timedelta(days=5), "jumlah": "500 gram"},
+        {"nama": "Keju Cheddar", "kategori": "Olahan Susu", "lokasi": "Chiller",
+         "exp": today + timedelta(days=20), "jumlah": "1 Blok"},
+        {"nama": "Tahu Putih", "kategori": "Protein", "lokasi": "Chiller",
+         "exp": today + timedelta(days=3), "jumlah": "1 Plastik"},
+    ]
+
+# Refresh status every rerun so dates do not become stale.
+for item in st.session_state.inventory:
+    item["status"] = freshness(item["exp"])[0]
+
+# --------------------------- Sidebar --------------------------------
+st.sidebar.markdown("# 🌱 ZeroFit")
+st.sidebar.caption("Smart Anti-Food Waste AI")
+page = st.sidebar.radio(
+    "Navigasi",
+    ["📊 Beranda & Inventaris", "📸 Input Bahan", "🍳 AI Chef", "📈 Dampak & Eco-Score"],
+)
+st.sidebar.divider()
+st.sidebar.subheader("⚙️ Konfigurasi AI")
+api_key = st.sidebar.text_input(
+    "Gemini API Key", type="password",
+    help="Opsional. API key digunakan hanya untuk membuat rekomendasi resep.",
+)
+st.sidebar.caption("Data inventaris tersimpan selama sesi aplikasi berjalan.")
+
+# --------------------------- Dashboard ------------------------------
+if page == "📊 Beranda & Inventaris":
+    st.title("🌱 Dashboard Inventaris Dapur")
+    st.caption("Pantau masa simpan bahan makanan dan kurangi pemborosan.")
+
+    urgent_count = sum(x["status"] == "Urgent" for x in st.session_state.inventory)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Estimasi Hemat", f"Rp {st.session_state.saved_money:,.0f}".replace(",", "."))
+    c2.metric("Sampah Diselamatkan", f"{st.session_state.saved_waste:.1f} kg")
+    c3.metric("Bahan Prioritas", f"{urgent_count} item", delta_color="inverse")
+
+    st.divider()
+    st.subheader("⚠️ Prioritas Penggunaan")
+    priority = [x for x in st.session_state.inventory if x["status"] in ("Urgent", "Warning")]
+    if priority:
+        cols = st.columns(min(3, len(priority)))
+        for i, item in enumerate(priority):
+            with cols[i % len(cols)]:
+                st.warning(
+                    f"**{item['nama']}**\n\n"
+                    f"Status: **{item['status']}**\n\n"
+                    f"Perkiraan kedaluwarsa: **{item['exp'].strftime('%d-%m-%Y')}**\n\n"
+                    f"Lokasi: {item['lokasi']}"
+                )
+    else:
+        st.success("Tidak ada bahan yang perlu diprioritaskan saat ini.")
+
+    st.divider()
+    st.subheader("📦 Daftar Stok Bahan Makanan")
+    if st.session_state.inventory:
+        rows = []
+        for x in st.session_state.inventory:
+            status, emoji = freshness(x["exp"])
+            rows.append({
+                "ID": x["id"], "Nama": x["nama"], "Kategori": x["kategori"],
+                "Lokasi": x["lokasi"], "Jumlah": x["jumlah"],
+                "Tanggal kedaluwarsa": x["exp"].strftime("%d-%m-%Y"),
+                "Status": f"{emoji} {status}",
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.caption("Status dihitung otomatis dari tanggal hari ini dan tanggal kedaluwarsa yang dimasukkan.")
+        st.subheader("🍳 Tandai Bahan Sudah Digunakan")
+        names = [x["nama"] for x in st.session_state.inventory]
+        selected = st.selectbox("Pilih bahan", names, key="consume_item")
+        if st.button("Hapus dari Stok", type="primary"):
+            st.session_state.inventory = [
+                x for x in st.session_state.inventory if x["nama"] != selected
+            ]
+            st.session_state.saved_waste += 0.5
+            st.session_state.saved_money += 15_000
+            st.success(f"{selected} berhasil dikeluarkan dari inventaris.")
+            st.rerun()
+    else:
+        st.info("Inventaris kosong. Tambahkan bahan melalui menu Input Bahan.")
+
+# --------------------------- Add items --------------------------------
+elif page == "📸 Input Bahan":
+    st.title("📸 Input Bahan Makanan")
+    st.caption("Tambahkan bahan melalui formulir manual atau gunakan demo pemindaian gambar.")
+    tab_scan, tab_manual = st.tabs(["🧾 Scan gambar (demo)", "✍️ Input manual"])
+
+    with tab_scan:
+        st.info(
+            "Mode scan pada contoh ini masih simulasi: aplikasi menampilkan contoh hasil "
+            "ekstraksi, bukan benar-benar membaca teks atau mengenali objek dari foto."
+        )
+        uploaded = st.file_uploader("Unggah foto struk atau bahan makanan", type=["jpg", "jpeg", "png"])
+        if uploaded:
+            try:
+                img = Image.open(uploaded)
+                st.image(img, caption="Gambar yang diunggah", use_container_width=True)
+                if st.button("Jalankan demo scan"):
+                    detected = simulated_scan(img)
+                    st.session_state.pending_scan = detected
+                if st.session_state.get("pending_scan"):
+                    st.markdown("#### Hasil demo")
+                    for x in st.session_state.pending_scan:
+                        st.write(f"- **{x['nama']}** · {x['kategori']} · Kedaluwarsa {x['exp']:%d-%m-%Y}")
+                    if st.button("Tambahkan hasil demo ke inventaris"):
+                        for x in st.session_state.pending_scan:
+                            add_item({
+                                "id": next_id(), **x, "tgl_masuk": date.today(),
+                                "status": freshness(x["exp"])[0],
+                            })
+                        st.session_state.pending_scan = []
+                        st.success("Contoh bahan berhasil ditambahkan.")
+                        st.rerun()
+            except Exception as exc:
+                st.error(f"Gambar tidak dapat dibuka: {exc}")
+
+    with tab_manual:
+        with st.form("manual_add_form", clear_on_submit=True):
+            name = st.text_input("Nama bahan makanan")
+            category = st.selectbox("Kategori", ["Sayuran", "Protein", "Buah", "Olahan Susu", "Bumbu & Karbo"])
+            location = st.selectbox("Lokasi penyimpanan", ["Chiller", "Freezer", "Suhu Ruang"])
+            quantity = st.text_input("Jumlah / kuantitas", value="1 Pcs")
+            expiry = st.date_input("Perkiraan tanggal kedaluwarsa", value=date.today() + timedelta(days=5))
+            submitted = st.form_submit_button("Tambah ke Inventaris", type="primary")
+        if submitted:
+            if not name.strip():
+                st.error("Nama bahan harus diisi.")
+            elif expiry < date.today():
+                st.error("Tanggal kedaluwarsa tidak boleh berada di masa lalu.")
+            else:
+                add_item({
+                    "id": next_id(), "nama": name.strip(), "kategori": category,
+                    "lokasi": location, "tgl_masuk": date.today(), "exp": expiry,
+                    "jumlah": quantity.strip() or "1 Pcs",
+                    "status": freshness(expiry)[0],
+                })
+                st.success(f"{name.strip()} berhasil ditambahkan.")
+                st.rerun()
+
+# --------------------------- AI Chef ----------------------------------
+elif page == "🍳 AI Chef":
+    st.title("🍳 Zero-Waste AI Chef")
+    st.caption("Buat rekomendasi resep dari bahan yang tersedia di dapur.")
+    priority = [x["nama"] for x in st.session_state.inventory if x["status"] in ("Urgent", "Warning")]
+    all_items = [x["nama"] for x in st.session_state.inventory]
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Bahan prioritas")
+        st.write(priority or "Tidak ada bahan mendesak.")
+    with right:
+        st.subheader("Semua stok")
+        st.write(all_items or "Inventaris kosong.")
+    if st.button("🪄 Buat Rekomendasi Resep", type="primary"):
+        with st.spinner("AI sedang menyusun rekomendasi..."):
+            st.session_state.recipe_result = recipe_with_gemini(api_key, priority, all_items)
+    if st.session_state.get("recipe_result"):
+        st.markdown("### 📜 Rekomendasi Resep")
+        st.markdown(st.session_state.recipe_result)
+
+# --------------------------- Impact ----------------------------------
+elif page == "📈 Dampak & Eco-Score":
+    st.title("📈 Dampak Finansial & Lingkungan")
+    st.caption("Ringkasan estimasi kontribusi pengurangan sampah makanan.")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("💵 Penghematan Finansial")
+        st.metric("Estimasi penghematan", f"Rp {st.session_state.saved_money:,.0f}".replace(",", "."))
+        st.progress(min(st.session_state.saved_money / 500_000, 1.0))
+        st.caption("Target demo bulanan: Rp 500.000")
+    with c2:
+        st.subheader("🌍 Pengurangan Sampah Organik")
+        st.metric("Estimasi sampah dicegah", f"{st.session_state.saved_waste:.1f} kg")
+        st.metric("Estimasi emisi dihindari", f"{st.session_state.saved_waste * 2.5:.2f} kg CO₂e")
+        st.progress(min(st.session_state.saved_waste / 10, 1.0))
+        st.caption("Target demo bulanan: 10 kg")
+    st.divider()
+    if st.session_state.saved_waste >= 5:
+        st.success("🏅 **Zero-Waste Champion Level 2** — Anda telah melewati 5 kg pada data demo.")
+    else:
+        st.info("Terus gunakan bahan sebelum kedaluwarsa untuk meningkatkan Eco-Score.")
+
+st.sidebar.divider()
+st.sidebar.caption("🌿 ZeroFit · Prototype aplikasi")
